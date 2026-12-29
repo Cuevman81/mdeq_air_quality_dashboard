@@ -22,6 +22,7 @@ export interface StatewideSummary {
     parameter: string;
     estimated: boolean;
     monitors?: MonitorStatus[];
+    ozoneSeason: boolean;
     limited: boolean;           // too few monitors reported to call the whole state Good
 }
 
@@ -84,6 +85,8 @@ export const CONFIG = {
         { max: Infinity, category: 'Hazardous', color: '#7e0023', textColor: '#fff', health: 'Health warning of emergency conditions: everyone is more likely to be affected.' }
     ] as AQICategory[]
 };
+
+export const OZONE_SEASON_NOTE = "Ozone season runs March 1 – October 31. Outside the season, MDEQ's only running ozone monitor is Jackson NCORE.";
 
 // Gray, for anything without an AQI
 export const NO_AQI_COLOR = '#94a3b8';
@@ -305,15 +308,21 @@ export class DataService {
         }));
     }
 
-    // NO2 is left out: one site measures it, and its newest hour can arrive after the others
-    static monitorStatus(data: ParsedAirQualityData, nowcast: Map<string, NowCastSite>): MonitorStatus[] {
+    // Whether the hour shown falls in Mississippi's ozone season
+    static isOzoneSeason(data: ParsedAirQualityData): boolean {
         const observedAt = data.allData[0]?.observedAt;
         const month = Number(DataService.mississippiDate(0, observedAt ? new Date(observedAt) : new Date()).slice(5, 7));
+        return CONFIG.ozoneSeasonMonths.includes(month);
+    }
+
+    // NO2 is left out: one site measures it, and its newest hour can arrive after the others
+    static monitorStatus(data: ParsedAirQualityData, nowcast: Map<string, NowCastSite>): MonitorStatus[] {
+        const inSeason = DataService.isOzoneSeason(data);
         const out: MonitorStatus[] = [];
         nowcast.forEach((site, aqsId) => site.measures.forEach(parameter => {
             if (parameter === 'NO2') return;
             const reporting = data.allData.some(r => r.aqsId === aqsId && r.parameter === parameter && r.aqi !== '--');
-            const outOfSeason = parameter === 'OZONE' && !CONFIG.ozoneSeasonMonths.includes(month) && !CONFIG.yearRoundOzoneSites.includes(site.siteName);
+            const outOfSeason = parameter === 'OZONE' && !inSeason && !CONFIG.yearRoundOzoneSites.includes(site.siteName);
             if (reporting || !outOfSeason) out.push({ siteName: site.siteName, parameter, reporting });
         }));
         return out;
@@ -441,7 +450,7 @@ export class DataService {
         const coverage = monitors && monitors.length > 0 ? monitors.filter(m => m.reporting).length / monitors.length : 0;
 
         if (scored.length === 0) {
-            return { maxAQI: null, hotspotSites: [], category: 'Unknown', color: NO_AQI_COLOR, textColor: '#000', parameter: '--', estimated: false, monitors, limited: true };
+            return { maxAQI: null, hotspotSites: [], category: 'Unknown', color: NO_AQI_COLOR, textColor: '#000', parameter: '--', estimated: false, monitors, ozoneSeason: DataService.isOzoneSeason(data), limited: true };
         }
 
         const maxAQI = Math.max(...scored.map(p => parseInt(p.aqi)));
@@ -456,6 +465,7 @@ export class DataService {
             parameter: tied[0].parameter,
             estimated: !!tied[0].aqiEstimated,
             monitors,
+            ozoneSeason: DataService.isOzoneSeason(data),
             limited: coverage < CONFIG.minCoverageForAllClear
         };
     }

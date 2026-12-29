@@ -71,8 +71,18 @@ test('seasonal ozone monitors count as missing in summer, not in winter', () => 
     const winter = load(hourly('12/29/26', '15:00', [[...CLE, 'PM2.5', 7]]), aqi);
     assert.deepEqual(winter.monitors, [{ siteName: 'CLEVELAND', parameter: 'PM2.5', reporting: true }]);
     assert.equal(D.getStatewideSummary(winter).limited, false);
+    assert.equal(D.getStatewideSummary(winter).ozoneSeason, false);
     const summer = load(hourly('07/15/26', '15:00', [[...CLE, 'PM2.5', 7]]), aqi);
+    assert.equal(D.getStatewideSummary(summer).ozoneSeason, true);
     assert.deepEqual(summer.monitors.filter((m) => !m.reporting).map((m) => m.siteName), ['CLEVELAND', 'TUPELOAP']);
+});
+
+test('ozone season is March 1 through October 31, Mississippi time', () => {
+    const season = (date, time) => D.isOzoneSeason(D.parseDatFile(hourly(date, time, [[...CLE, 'PM2.5', 7]])));
+    assert.equal(season('03/01/26', '05:00'), false); // still Feb 28, 11 PM CST
+    assert.equal(season('03/01/26', '06:00'), true);
+    assert.equal(season('11/01/26', '04:00'), true); // still Oct 31, 11 PM CDT
+    assert.equal(season('11/01/26', '05:00'), false);
 });
 
 test('no AQI at all is Unknown, not Good or elevated', () => {

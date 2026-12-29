@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { ShieldCheck, Activity, Wind, Heart } from 'lucide-react';
-import { DataService, StatewideSummary } from '@/lib/data';
+import { DataService, OZONE_SEASON_NOTE, StatewideSummary } from '@/lib/data';
 
 export default function SummaryCards({ summary }: { summary: StatewideSummary }) {
     const { hotspotSites, category, monitors } = summary;
@@ -18,7 +18,7 @@ export default function SummaryCards({ summary }: { summary: StatewideSummary })
     const unconfirmed = category === 'Good' && summary.limited;
 
     const status = category === 'Unknown' ? { emoji: '❔', message: 'No Current AQI', condition: 'Unknown', tip: "No Mississippi monitor has a current AQI. Check AirNow.gov for conditions in your area." }
-        : unconfirmed ? { emoji: '❔', message: 'Limited Monitor Data', condition: 'Good where reporting', tip: "Too few monitors are reporting to describe the whole state. Check AirNow.gov for conditions in your area." }
+        : unconfirmed ? { emoji: '❔', message: 'Limited Monitoring Data', condition: 'Good where reporting', tip: "Too few monitors are reporting to describe the whole state. Check AirNow.gov for conditions in your area." }
         : {
             emoji: category === 'Good' ? '😊' : category === 'Moderate' ? '👍' : '⚠️',
             message: category === 'Good' ? 'Mississippi is Breathing Easy' : category === 'Moderate' ? 'Air Quality is Acceptable' : 'Elevated Levels Detected',
@@ -52,6 +52,7 @@ export default function SummaryCards({ summary }: { summary: StatewideSummary })
                 <p className="mt-4 text-xs font-medium text-slate-500 dark:text-slate-400 relative">
                     {monitors && monitors.length > 0 ? `${monitors.length - missing.length} of ${monitors.length} AQI monitors reporting` : 'AirNow has not listed which monitors are reporting this hour'}
                     {missing.length > 0 && <span className="block text-amber-700 dark:text-amber-400 mt-1">Not reporting: {missing.map(m => `${m.siteName} (${m.parameter})`).join(', ')}</span>}
+                    {!summary.ozoneSeason && <span className="block mt-1">{OZONE_SEASON_NOTE}</span>}
                 </p>
             </div>
 

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
-import { CONFIG, DataService, NO_AQI_COLOR, ParsedAirQualityData } from '@/lib/data';
+import { CONFIG, DataService, NO_AQI_COLOR, OZONE_SEASON_NOTE, ParsedAirQualityData } from '@/lib/data';
 import { Activity, Clock, TrendingUp, CloudRain, Flame, Filter } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 
@@ -359,6 +359,9 @@ export default function Dashboard() {
                   </div>
                   {activeTab === 'current' && silentMonitors.length > 0 && (
                     <p className="px-8 py-4 text-xs font-medium text-amber-700 dark:text-amber-400 border-t border-slate-200/50 dark:border-slate-800/50">Not reporting this hour: {silentMonitors.map(m => m.siteName).join(', ')}</p>
+                  )}
+                  {activeTab === 'current' && param === 'OZONE' && !DataService.isOzoneSeason(data) && (
+                    <p className="px-8 py-4 text-xs font-medium text-slate-500 dark:text-slate-400 border-t border-slate-200/50 dark:border-slate-800/50">{OZONE_SEASON_NOTE}</p>
                   )}
                   {rows.some(row => row.value === null) && (
                     <p className="px-8 py-4 text-xs font-medium text-slate-500 dark:text-slate-400 border-t border-slate-200/50 dark:border-slate-800/50">-- {NO_READING_NOTE}</p>
