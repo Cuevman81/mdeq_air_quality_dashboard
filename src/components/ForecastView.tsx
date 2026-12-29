@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { DataService, ForecastItem } from '@/lib/data';
+import { DataService, ForecastItem, NO_AQI_COLOR } from '@/lib/data';
 import { Info, CloudRain } from 'lucide-react';
 
 const FORECAST_LOCATIONS = [
@@ -9,15 +9,6 @@ const FORECAST_LOCATIONS = [
     { name: "Jackson", zip: "39201" },
     { name: "Gulf Coast", zip: "39501" }
 ];
-
-const AQI_CATEGORY_INFO: Record<string, string> = {
-    'Good': 'Air quality is satisfactory, and air pollution poses little or no risk.',
-    'Moderate': 'Air quality is acceptable. However, there may be a risk for some people, particularly those who are unusually sensitive to air pollution.',
-    'Unhealthy for Sensitive Groups': 'Members of sensitive groups may experience health effects. The general public is less likely to be affected.',
-    'Unhealthy': 'Some members of the general public may experience health effects; members of sensitive groups may experience more serious health effects.',
-    'Very Unhealthy': 'Health alert: The risk of health effects is increased for everyone.',
-    'Hazardous': 'Health warning of emergency conditions: everyone is more likely to be affected.'
-};
 
 export default function ForecastView() {
     const [pollutant, setPollutant] = useState<string>('O3');
@@ -55,17 +46,6 @@ export default function ForecastView() {
         fetchAllForecasts();
     }, []);
 
-    const getCategoryColor = (categoryName: string) => {
-        const cat = categoryName.toLowerCase();
-        if (cat === 'good') return '#00e400';
-        if (cat === 'moderate') return '#ffde33'; // slightly warmer moderate yellow
-        if (cat === 'unhealthy for sensitive groups') return '#ff7e00';
-        if (cat === 'unhealthy') return '#ff0000';
-        if (cat === 'very unhealthy') return '#99004c';
-        if (cat === 'hazardous') return '#7e0023';
-        return '#cbd5e1';
-    };
-
     return (
         <div className="w-full text-left space-y-8">
             <div className="glass p-6 rounded-3xl shadow-lg border-slate-200/50 dark:border-slate-800/50 flex flex-wrap items-center justify-between gap-6 transition-all duration-500">
@@ -100,11 +80,9 @@ export default function ForecastView() {
                                 <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                             </a>
                         </p>
-                        {pollutant === 'O3' && (
-                            <p className="text-sm mt-3 text-slate-500 dark:text-slate-400 leading-relaxed">
-                                <span className="font-bold text-slate-700 dark:text-slate-300">Seasonal Alert:</span> The Mississippi ozone forecasting season is active from March 1st to October 31st. Regional monitoring ensures public safety during peak exposure months.
-                            </p>
-                        )}
+                        <p className="text-sm mt-3 text-slate-500 dark:text-slate-400 leading-relaxed">
+                            <span className="font-bold text-slate-700 dark:text-slate-300">Forecast season:</span> Mississippi ozone and PM2.5 forecasts normally run March 1st through October 31st. Outside those months, see the Current tab for conditions now.
+                        </p>
                     </div>
                 </div>
             </div>
@@ -132,7 +110,7 @@ export default function ForecastView() {
                                     <h3 className="text-2xl font-black text-slate-800 dark:text-white mb-2">{loc.name}</h3>
                                     {didFail
                                         ? <p className="text-amber-600 dark:text-amber-400 font-bold text-xs">{`AirNow didn't answer for ${loc.name}; try again later.`}</p>
-                                        : <p className="text-slate-500 dark:text-slate-400 font-bold uppercase text-[10px] tracking-widest">No Forecast Data Available</p>}
+                                        : <p className="text-slate-500 dark:text-slate-400 font-bold text-xs">AirNow has no current forecast for this area</p>}
                                 </div>
                             );
                         }
@@ -147,7 +125,8 @@ export default function ForecastView() {
 
                                 {filteredForecasts.map((forecast: ForecastItem, index: number) => {
                                     const categoryName = forecast.Category?.Name || 'Unknown';
-                                    const color = getCategoryColor(categoryName);
+                                    const info = DataService.getAQIInfoByName(categoryName);
+                                    const color = info?.color ?? NO_AQI_COLOR;
 
                                     const [year, month, day] = forecast.DateForecast.split('-').map(Number);
                                     const dateObj = new Date(year, month - 1, day);
@@ -178,9 +157,9 @@ export default function ForecastView() {
                                                     <p className="text-lg font-black uppercase tracking-tight text-slate-900 dark:text-white">{categoryName}</p>
                                                 </div>
 
-                                                {AQI_CATEGORY_INFO[categoryName] && (
+                                                {info && (
                                                     <p className="text-sm font-semibold leading-relaxed text-slate-600 dark:text-slate-350 italic">
-                                                        &quot;{AQI_CATEGORY_INFO[categoryName]}&quot;
+                                                        &quot;{info.health}&quot;
                                                     </p>
                                                 )}
 

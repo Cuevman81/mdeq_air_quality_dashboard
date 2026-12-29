@@ -8,14 +8,14 @@ A premium, high-performance, interactive dashboard built for the Mississippi Dep
 
 ## 🌟 Key Features
 
-- **Premium Glassmorphism UI**: A modern, translucent design system with a high-end dark mode, vibrant HSL-based colors, and smooth micro-animations.
-- **Real-Time Statewide Overview**: Instantly view the current overall air quality status (AirNow's official NowCast AQI for each monitor), identify regional hotspots (with smart tie-breaking logic), and receive actionable health recommendations.
-- **Interactive Legend Filtering**: Dynamically filter the entire dashboard by clicking AQI categories (e.g., "Good", "Moderate") to focus on specific air quality levels across the map and data tables.
+- **Premium Glassmorphism UI**: A modern, translucent design system with a high-end dark mode, vibrant OKLCH-based colors, and smooth micro-animations.
+- **Real-Time Statewide Overview**: Instantly view the current overall air quality status (AirNow's official NowCast AQI for each monitor), identify regional hotspots (with smart tie-breaking logic), and receive AirNow's health guidance for the current category. Lists monitors that aren't reporting, and doesn't call the state "Good" when fewer than 75% of them are.
+- **Interactive Legend Filtering**: On the Current and Historical tabs, click an AQI category (e.g., "Good", "Moderate") to hide or show it on the map and in the table.
 - **Dynamic Mapping**: Leaflet integration showing color-coded monitoring stations, with a "Live" pulse indicator in the header that reads "Delayed" when the newest data is more than 3 hours old.
 - **Historical Analysis & Trends**: 
     - **Daily Lookback**: Select any past date to review AirNow's daily summaries (preliminary data, not for NAAQS compliance).
-    - **10-Day Trends**: Interactive Chart.js visualizations for individual pollutants (Ozone, PM2.5, PM10, CO, SO2).
-- **Air Quality Forecasts**: Multi-day forecasts for Hernando, Jackson and the Gulf Coast from AirNow's current-forecast service.
+    - **10-Day Trends**: Interactive Chart.js visualizations for individual pollutants (Ozone, PM2.5, PM10, CO, SO2) over the last 10 complete days.
+- **Air Quality Forecasts**: Multi-day forecasts for Hernando, Jackson and the Gulf Coast from AirNow's current-forecast service, in season (normally March through October).
 - **MFC Burn Permits**: Real-time spatial distribution of active prescribed burn permits issued by the Mississippi Forestry Commission.
 
 ## 🚀 Performance & Reliability
@@ -31,7 +31,7 @@ This dashboard is engineered for high availability and low latency:
 ## 🛠️ Technology Stack
 
 - **Framework**: [Next.js 16](https://nextjs.org/) (React 19)
-- **Styling**: [Tailwind CSS 4](https://tailwindcss.com/) with custom HSL design tokens
+- **Styling**: [Tailwind CSS 4](https://tailwindcss.com/) with custom OKLCH design tokens
 - **Icons**: [Lucide React](https://lucide.dev/)
 - **Mapping**: [React-Leaflet](https://react-leaflet.js.org/) on Esri's keyless World Light/Dark Gray Canvas basemaps (Powered by Esri)
 - **Charting**: [Chart.js](https://www.chartjs.org/)
@@ -42,7 +42,14 @@ This dashboard is engineered for high availability and low latency:
 - `src/app/page.tsx`: Main dashboard entry point with layout and state management.
 - `src/components/`: Modular UI components (AQIMap, SummaryCards, TrendsChart, ForecastView, BurnPermitsView).
 - `src/lib/data.ts`: Central `DataService` for parsing `.dat` files, AQI mapping, and Smart Hour logic.
+- `src/lib/burnPermits.ts`: Reads the MFC burn-permit reply.
 - `src/app/api/proxy/route.ts` and `src/lib/proxyTargets.ts`: Server-side proxy for AirNow/MFC data and its allowlist; the AirNow key is added server-side and never reaches the browser.
+
+## ✅ Checks
+
+- `npm test`: AQI math, parsing, missing-monitor and failed-feed handling, and the proxy allowlist (Node 22.18 or later; no network needed).
+- `npm run lint` and `npm run build`.
+- `node scripts/proxy-check.mjs [baseUrl]`: the proxy on a running server, against the live services.
 
 ## ✉️ Contact & Support
 

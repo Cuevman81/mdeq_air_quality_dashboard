@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { DataService, TrendDataPoint } from '@/lib/data';
+import { DataService, NO_AQI_COLOR, TrendDataPoint } from '@/lib/data';
 import {
     Chart as ChartJS,
     CategoryScale,
@@ -36,7 +36,6 @@ const MS_SITES = [
 
 export default function TrendsChart() {
     const [selectedArea, setSelectedArea] = useState<string>('');
-    const [trendData, setTrendData] = useState<TrendDataPoint[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [isDark, setIsDark] = useState(false);
@@ -55,6 +54,7 @@ export default function TrendsChart() {
     }, []);
 
     const [allTrendData, setAllTrendData] = useState<TrendDataPoint[]>([]);
+    const [failedDates, setFailedDates] = useState<string[]>([]);
  
     useEffect(() => {
         const fetchAllTrends = async () => {
@@ -62,7 +62,8 @@ export default function TrendsChart() {
             setError('');
             try {
                 const data = await DataService.fetchTrendData();
-                setAllTrendData(data);
+                setAllTrendData(data.points);
+                setFailedDates(data.failedDates);
             } catch (err) {
                 setError('Failed to load historical trend data from AirNow.');
                 console.error(err);
@@ -73,19 +74,11 @@ export default function TrendsChart() {
         fetchAllTrends();
     }, []);
  
-    useEffect(() => {
-        if (!selectedArea) {
-            setTrendData([]);
-            return;
-        }
-        setTrendData(allTrendData.filter((d: TrendDataPoint) => d.area === selectedArea));
-    }, [selectedArea, allTrendData]);
+    const trendData = allTrendData.filter(d => d.area === selectedArea);
+    const dayLabel = (date: string) => new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
     // Group data by parameter for multiple charts
     const parameters = Array.from(new Set(trendData.map(d => d.parameter))).sort();
-
-    // We remove the hardcoded flat getAQIColor since concentration scales differ drastically per parameter.
-    // Instead, we will map via DataService.getAQIInfo below.
 
     return (
         <div className="w-full text-left space-y-6">
@@ -118,6 +111,10 @@ export default function TrendsChart() {
                 </div>
             )}
 
+            {!loading && failedDates.length > 0 && (
+                <p className="text-amber-700 dark:text-amber-400 text-sm font-medium">{`These days could not be loaded and are missing below: ${failedDates.map(dayLabel).join(', ')}`}</p>
+            )}
+
             {!loading && !error && selectedArea && trendData.length === 0 && (
                 <div className="text-center p-12 bg-white rounded-2xl shadow-sm border border-slate-200 text-slate-500 font-medium">
                     No recent 10-day lookback data available for {selectedArea}.
@@ -137,9 +134,9 @@ export default function TrendsChart() {
 
                     {parameters.map(param => {
                         const paramData = trendData.filter(d => d.parameter === param).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-                        const dates = paramData.map(d => new Date(d.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }));
+                        const dates = paramData.map(d => dayLabel(d.date));
                         const values = paramData.map(d => d.value);
-                        const colors = paramData.map(d => DataService.getAQIInfo(param, d.value)?.color || '#cccccc');
+                        const colors = paramData.map(d => DataService.getAQIInfoForIndex(d.aqi)?.color ?? NO_AQI_COLOR);
 
                         const chartData = {
                             labels: dates,
@@ -197,7 +194,7 @@ export default function TrendsChart() {
                         };
 
                         return (
-                            <div key={param} className="glass-card p-10 transition-all duration-500 hover:shadow-2xl hover:scale-[1.01] border-slate-200/50 dark:border-slate-800/50">
+                            <div key={param} className="glass-card p-4 md:p-10 transition-all duration-500 hover:shadow-2xl hover:scale-[1.01] border-slate-200/50 dark:border-slate-800/50">
                                 <div className="h-[350px] w-full">
                                     <Bar data={chartData} options={options} />
                                 </div>

@@ -3,29 +3,29 @@
 import { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, LayerGroup, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
-import { AQIDataPoint, DataService } from '@/lib/data';
+import { AQICategory, AQIDataPoint, DataService, NO_AQI_COLOR } from '@/lib/data';
 import { basemapTiles, BASEMAP_ATTRIBUTION, BASEMAP_MAX_ZOOM } from '@/lib/basemap';
 
-function PopupContent({ point, aqiInfo }: { point: AQIDataPoint, aqiInfo: { color: string; category: string } | undefined }) {
+function PopupContent({ point, aqiInfo }: { point: AQIDataPoint, aqiInfo: AQICategory | undefined }) {
     return (
         <div className="text-center p-1 w-56">
             <h4 className="font-bold text-lg m-0 text-slate-800 dark:text-slate-100">{point.siteName}</h4>
             {point.time && <div className="text-xs text-slate-500 dark:text-slate-400 mb-1 font-medium">Observed: {point.time}</div>}
 
             <div className="flex items-center justify-center gap-3 mt-2 bg-slate-50 dark:bg-slate-900 rounded-lg p-2 border border-slate-100 dark:border-slate-800/80">
-                <div className="text-3xl font-black text-slate-800 dark:text-white">{point.aqi || point.value}{point.aqiEstimated ? '*' : ''}</div>
+                <div className="text-3xl font-black text-slate-800 dark:text-white">{point.aqi}{point.aqiEstimated ? '*' : ''}</div>
                 <div className="text-left">
                     <div className="text-xs font-bold text-slate-500 dark:text-slate-400">AQI</div>
                     <div
                         className="px-2 py-0.5 rounded font-bold text-xs"
-                        style={{ backgroundColor: aqiInfo?.color, color: ['Good', 'Moderate'].includes(aqiInfo?.category || '') ? '#000' : '#fff' }}
+                        style={{ backgroundColor: aqiInfo?.color ?? NO_AQI_COLOR, color: aqiInfo?.textColor ?? '#000' }}
                     >
-                        {aqiInfo?.category || 'No Data'}
+                        {aqiInfo?.category || 'No AQI'}
                     </div>
                 </div>
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-2 font-semibold">
-                Concentration: {point.value} {point.units}
+                Concentration: {point.value === null ? 'no reading this hour' : `${point.value} ${point.units}`}
             </div>
             {point.aqiEstimated && (
                 <div className="text-[10px] text-slate-400 mt-1">* Estimate: AirNow&apos;s NowCast AQI for this hour isn&apos;t published yet</div>
@@ -55,8 +55,8 @@ export default function AQIMap({ data }: { data: AQIDataPoint[] }) {
 
     const createCustomIcon = (point: AQIDataPoint) => {
         const aqiInfo = DataService.rowInfo(point);
-        const bgColor = aqiInfo?.color || 'gray';
-        const textColor = ['Good', 'Moderate'].includes(aqiInfo?.category || '') ? '#000' : '#fff';
+        const bgColor = aqiInfo?.color ?? NO_AQI_COLOR;
+        const textColor = aqiInfo?.textColor ?? '#000';
 
         const html = `
       <div style="
@@ -69,7 +69,7 @@ export default function AQIMap({ data }: { data: AQIDataPoint[] }) {
         border: 2px solid white;
         box-shadow: 0 2px 4px rgba(0,0,0,0.3);
       ">
-        ${point.aqi || point.value}${point.aqiEstimated ? '*' : ''}
+        ${point.aqi}${point.aqiEstimated ? '*' : ''}
       </div>
     `;
 
@@ -88,7 +88,7 @@ export default function AQIMap({ data }: { data: AQIDataPoint[] }) {
                 {data.map((point, i) => {
                     if (!point.location) return null;
 
-                    const aqiInfo: { color: string; category: string } | undefined = DataService.rowInfo(point);
+                    const aqiInfo = DataService.rowInfo(point);
 
                     return (
                         <Marker key={i} position={[point.location.lat, point.location.lng]} icon={createCustomIcon(point)}>

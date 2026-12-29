@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
-import { DataService, ParsedAirQualityData } from '@/lib/data';
+import { CONFIG, DataService, NO_AQI_COLOR, ParsedAirQualityData } from '@/lib/data';
 import { Activity, Clock, TrendingUp, CloudRain, Flame, Filter } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 
@@ -15,104 +15,110 @@ import ForecastView from '@/components/ForecastView';
 import SummaryCards from '@/components/SummaryCards';
 
 const ESTIMATE_NOTE = "Estimated from this hour's reading; AirNow hasn't published its official (NowCast) AQI for this hour yet.";
+const NO_READING_NOTE = "No reading this hour; the AQI is AirNow's, from the monitor's recent hours.";
+
+// What one request returned, tagged with the request it answers
+interface LoadResult {
+  key: string;
+  data: ParsedAirQualityData | null;
+  error: string;
+  // How old the newest observation was when it loaded (the loader falls back up to 6 hours)
+  ageHours: number | null;
+}
+
+async function loadData(historicalDate: string | null): Promise<Omit<LoadResult, 'key'>> {
+  try {
+    const data = historicalDate
+      ? await DataService.fetchHistoricalDailyNAAQS(historicalDate)
+      : await DataService.fetchAirQualityData();
+    if (data.allData.length === 0) {
+      return { data: null, error: 'No data points found for this selection. This may be due to a temporary AirNow service interruption.', ageHours: null };
+    }
+    const newest = data.allData[0].observedAt;
+    return { data, error: '', ageHours: newest ? (Date.now() - Date.parse(newest)) / 3600e3 : null };
+  } catch (err) {
+    console.error('Frontend Fetch Error:', err);
+    return { data: null, error: 'Unable to reach Air Quality servers. Please check your connection.', ageHours: null };
+  }
+}
+
+function ExternalLinks() {
+  return (
+    <div className="flex flex-col gap-4 text-sm">
+      <p className="text-white/40 font-bold tracking-widest text-[10px] uppercase mb-1">External Resources</p>
+      <a href="https://www.airnow.gov/" target="_blank" className="flex items-center gap-2 text-white/70 hover:text-white transition-colors group">
+        <span className="w-1.5 h-1.5 rounded-full bg-sky-400 group-hover:scale-125 transition-transform"></span>
+        AirNow.gov
+      </a>
+      <a href="https://fire.airnow.gov/" target="_blank" className="flex items-center gap-2 text-white/70 hover:text-white transition-colors group">
+        <span className="w-1.5 h-1.5 rounded-full bg-orange-400 group-hover:scale-125 transition-transform"></span>
+        Fire & Smoke Map
+      </a>
+    </div>
+  );
+}
+
+function ContactCard() {
+  return (
+    <div className="text-xs">
+      <p className="text-white/40 font-bold tracking-widest text-[10px] uppercase mb-3">Questions & Feedback</p>
+      <div className="bg-white/5 rounded-xl p-4 border border-white/5 hover:bg-white/10 transition-colors">
+        <p className="font-bold text-white mb-1">Rodney Cuevas</p>
+        <a href="mailto:RCuevas@mdeq.ms.gov" className="text-sky-300/80 hover:text-sky-300 font-medium break-all">
+          RCuevas@mdeq.ms.gov
+        </a>
+      </div>
+    </div>
+  );
+}
 
 export default function Dashboard() {
   const [activeTab, setActiveTab] = useState('current');
-  const [data, setData] = useState<ParsedAirQualityData | null>(null);
-  const [param, setParam] = useState<string>('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [statewideSummary, setStatewideSummary] = useState<{
-    maxAQI: number;
-    hotspotSite: string;
-    hotspotSites?: string[];
-    category: string;
-    color: string;
-    parameter: string;
-    estimated?: boolean;
-  } | null>(null);
+  const [historicalDate, setHistoricalDate] = useState(() => DataService.mississippiDate(1));
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [result, setResult] = useState<LoadResult | null>(null);
+  const [chosenParam, setChosenParam] = useState('');
   const [legendFilter, setLegendFilter] = useState<string[]>([]);
-  // How old the newest observation was when it loaded (the loader falls back up to 6 hours)
-  const [dataAgeHours, setDataAgeHours] = useState<number | null>(null);
 
-  // Lock default date strictly to Mississippi Local Time (America/Chicago) to avoid evening UTC rollovers into 'tomorrow'
-  // Default to Yesterday for historical as Today's daily averages won't exist yet
-  const [historicalDate, setHistoricalDate] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return d.toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
-  });
+  const refresh = () => setRefreshCount(n => n + 1);
+  const selectTab = (id: string) => {
+    setActiveTab(id);
+    setChosenParam('');
+    refresh();
+  };
 
-  const loadData = useCallback(async (dateStr: string | null = null) => {
-    try {
-      setLoading(true);
-      setError('');
-      let response: ParsedAirQualityData;
-      if (dateStr) {
-        response = await DataService.fetchHistoricalDailyNAAQS(dateStr);
-      } else {
-        response = await DataService.fetchAirQualityData();
-      }
- 
-      if (response && response.allData && response.allData.length > 0) {
-        setData(response);
-        setError('');
-        const newest = response.allData[0].observedAt;
-        setDataAgeHours(!dateStr && newest ? (Date.now() - Date.parse(newest)) / 3600e3 : null);
-
-        // Prioritize Ozone (hourly "OZONE", daily "OZONE-8HR"), else the first available.
-        // Use a functional update so loadData doesn't depend on `param` (avoids a render/fetch loop).
-        const availableParams = response.parameters;
-        if (availableParams.length > 0) {
-          const ozone = ['OZONE', 'OZONE-8HR'].find(p => availableParams.includes(p));
-          setParam(prev =>
-            (!prev || !availableParams.includes(prev))
-              ? (ozone ?? availableParams[0])
-              : prev
-          );
-        }
-      } else {
-        // If we tried to load but got nothing
-        setError('No data points found for this selection. This may be due to a temporary AirNow service interruption.');
-      }
-    } catch (err) {
-      console.error('Frontend Fetch Error:', err);
-      setError('Unable to reach Air Quality servers. Please check your connection.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // The request the page is showing now. A result only counts when it answers this request, so a
+  // slow reply for another tab or date can never land on the wrong page.
+  const isDataTab = activeTab === 'current' || activeTab === 'historical';
+  const requestDate = activeTab === 'historical' ? historicalDate : null;
+  const requestKey = `${activeTab}|${requestDate}|${refreshCount}`;
+  const settled = result?.key === requestKey ? result : null;
+  const loading = isDataTab && !settled;
+  const data = settled?.data ?? null;
+  const error = settled?.error ?? '';
 
   useEffect(() => {
-    // Reset state when switching tabs or dates to avoid data bleed
-    // Don't clear EVERYTHING if we're just switching dates as it's jarring, 
-    // but we need to clear data to show loading state if it's a different day
-    setData(null);
-    setParam('');
-    setError('');
-
-    if (activeTab === 'historical') {
-      loadData(historicalDate);
-    } else if (activeTab === 'current') {
-      loadData();
-    }
-  }, [activeTab, historicalDate, loadData]);
+    if (!isDataTab) return;
+    let superseded = false;
+    loadData(requestDate).then(loaded => {
+      if (!superseded) setResult({ key: requestKey, ...loaded });
+    });
+    return () => { superseded = true; };
+  }, [isDataTab, requestDate, requestKey]);
 
   useEffect(() => {
     // Only auto-refresh current tab
     if (activeTab !== 'current') return;
-    const interval = setInterval(() => loadData(), 10 * 60 * 1000); // 10 min refresh to match new cache
+    const interval = setInterval(() => setRefreshCount(n => n + 1), 10 * 60 * 1000); // 10 min refresh to match new cache
     return () => clearInterval(interval);
-  }, [activeTab, loadData]);
+  }, [activeTab]);
 
-  useEffect(() => {
-    if (activeTab === 'current' && data?.allData) {
-      const summary = DataService.getStatewideSummary(data.allData);
-      setStatewideSummary(summary);
-    } else {
-      setStatewideSummary(null);
-    }
-  }, [data, activeTab]);
+  // Open on the pollutant behind the highest AQI, until the visitor picks one
+  const param = !data ? '' : data.parameters.includes(chosenParam) ? chosenParam : DataService.topParameter(data);
+  const rows = (data?.parameterData[param] || []).filter(row => !legendFilter.includes(DataService.rowInfo(row)?.category || ''));
+  const paramMonitors = (data?.monitors || []).filter(m => m.parameter === param);
+  const silentMonitors = paramMonitors.filter(m => !m.reporting);
+  const statewideSummary = activeTab === 'current' && data ? DataService.getStatewideSummary(data) : null;
 
   // Header shows the hour the data is for, not the browser's clock
   const newestObservation = activeTab === 'current' ? data?.allData[0]?.observedAt : undefined;
@@ -120,68 +126,56 @@ export default function Dashboard() {
     ? new Date(newestObservation).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
     : null;
   // AirNow publishes hour H at about H+35 min, so a normal load is 1-2 hours old
-  const isDelayed = dataAgeHours !== null && dataAgeHours > 3;
+  const isDelayed = (settled?.ageHours ?? 0) > 3;
 
   const navItems = [
-    { id: 'current', label: 'Current Air Quality', icon: Activity },
-    { id: 'historical', label: 'Historical Data', icon: Clock },
-    { id: 'trends', label: 'Historical Trends', icon: TrendingUp },
-    { id: 'forecast', label: 'Air Quality Forecast', icon: CloudRain },
-    { id: 'burn', label: 'MFC Burn Permits', icon: Flame },
+    { id: 'current', label: 'Current Air Quality', short: 'Current', icon: Activity },
+    { id: 'historical', label: 'Historical Data', short: 'Historical', icon: Clock },
+    { id: 'trends', label: 'Historical Trends', short: 'Trends', icon: TrendingUp },
+    { id: 'forecast', label: 'Air Quality Forecast', short: 'Forecast', icon: CloudRain },
+    { id: 'burn', label: 'MFC Burn Permits', short: 'Permits', icon: Flame },
   ];
 
   return (
     <div className="flex flex-col md:flex-row min-h-screen bg-slate-50 dark:bg-slate-950 font-sans text-slate-800 dark:text-slate-100 transition-colors duration-300">
 
-      {/* Sidebar */}
-      <aside className="w-full md:w-64 premium-sidebar text-white p-6 shadow-xl z-20 flex flex-col">
-        <div className="text-center mb-10">
+      {/* Sidebar; on phones, a compact bar so the readings start on the first screen */}
+      <aside className="w-full md:w-64 premium-sidebar text-white p-3 md:p-6 shadow-xl z-20 flex flex-col">
+        <div className="flex items-center gap-3 mb-3 md:block md:text-center md:mb-10">
           <a href="https://www.mdeq.ms.gov/" target="_blank" rel="noreferrer" className="block transform hover:scale-105 transition-transform duration-300">
-            <img src="/msdeq_logo.jpeg" alt="MDEQ Logo" className="w-20 rounded-2xl mx-auto mb-4 shadow-2xl bg-white p-1.5" />
+            <img src="/msdeq_logo.jpeg" alt="MDEQ Logo" className="w-10 rounded-lg md:w-20 md:rounded-2xl md:mx-auto md:mb-4 shadow-2xl bg-white p-0.5 md:p-1.5" />
           </a>
-          <h1 className="font-bold text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-sky-200">MS Air Quality</h1>
-          <p className="text-[10px] uppercase tracking-widest text-sky-300/60 font-bold mt-1">Real-time Dashboard</p>
+          <div>
+            <h1 className="font-bold text-base md:text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-sky-200">MS Air Quality</h1>
+            <p className="text-[10px] uppercase tracking-widest text-sky-300/60 font-bold md:mt-1">Real-time Dashboard</p>
+          </div>
         </div>
 
-        <nav className="flex flex-col gap-2 overflow-x-auto md:overflow-visible">
+        <nav className="grid grid-cols-5 gap-1 md:flex md:flex-col md:gap-2">
           {navItems.map(item => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-medium text-sm whitespace-nowrap
+                onClick={() => selectTab(item.id)}
+                aria-label={item.label}
+                aria-current={isActive ? 'page' : undefined}
+                className={`flex flex-col md:flex-row items-center gap-1 md:gap-3 px-1 py-2 md:px-4 md:py-3 rounded-xl transition-all font-medium text-[11px] md:text-sm whitespace-nowrap
                   ${isActive ? 'bg-white/20 text-white shadow-sm' : 'text-white/70 hover:bg-white/10 hover:text-white'}`}
               >
                 <Icon size={18} className={isActive ? 'text-sky-300' : ''} suppressHydrationWarning />
-                {item.label}
+                <span className="md:hidden">{item.short}</span>
+                <span className="hidden md:inline">{item.label}</span>
               </button>
             )
           })}
-
-          <div className="mt-8 pt-6 border-t border-white/10 flex flex-col gap-4 text-sm">
-            <p className="text-white/40 font-bold tracking-widest text-[10px] uppercase mb-1">External Resources</p>
-            <a href="https://www.airnow.gov/" target="_blank" className="flex items-center gap-2 text-white/70 hover:text-white transition-colors group">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-400 group-hover:scale-125 transition-transform"></span>
-              AirNow.gov
-            </a>
-            <a href="https://fire.airnow.gov/" target="_blank" className="flex items-center gap-2 text-white/70 hover:text-white transition-colors group">
-              <span className="w-1.5 h-1.5 rounded-full bg-orange-400 group-hover:scale-125 transition-transform"></span>
-              Fire & Smoke Map
-            </a>
-          </div>
-
-          <div className="mt-6 pt-6 border-t border-white/10 text-xs">
-            <p className="text-white/40 font-bold tracking-widest text-[10px] uppercase mb-3">Questions & Feedback</p>
-            <div className="bg-white/5 rounded-xl p-4 border border-white/5 hover:bg-white/10 transition-colors">
-              <p className="font-bold text-white mb-1">Rodney Cuevas</p>
-              <a href="mailto:RCuevas@mdeq.ms.gov" className="text-sky-300/80 hover:text-sky-300 font-medium break-all">
-                RCuevas@mdeq.ms.gov
-              </a>
-            </div>
-          </div>
         </nav>
+
+        <div className="hidden md:block">
+          <div className="mt-8 pt-6 border-t border-white/10"><ExternalLinks /></div>
+          <div className="mt-6 pt-6 border-t border-white/10"><ContactCard /></div>
+        </div>
       </aside>
 
       {/* Main Content */}
@@ -218,52 +212,45 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {/* Legend */}
-        <div className="glass p-5 rounded-2xl mb-8 flex flex-wrap gap-6 items-center justify-between text-[11px] font-bold tracking-wide uppercase">
-          <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 mr-2">
-             <Filter size={14} className="text-primary" />
-             <span>Filter by Status:</span>
-          </div>
-          {[
-            { cat: 'Good', label: 'Good', color: '#00e400' },
-            { cat: 'Moderate', label: 'Moderate', color: '#ffff00' },
-            { cat: 'Unhealthy for Sensitive Groups', label: 'USG', color: '#ff7e00' },
-            { cat: 'Unhealthy', label: 'Unhealthy', color: '#ff0000' },
-            { cat: 'Very Unhealthy', label: 'Very Unhealthy', color: '#99004c' },
-            { cat: 'Hazardous', label: 'Hazardous', color: '#7e0023' }
-          ].map(level => {
-            const isExcluded = legendFilter.includes(level.cat);
-            return (
-              <button
-                key={level.cat}
-                onClick={() => setLegendFilter(prev => prev.includes(level.cat) ? prev.filter(c => c !== level.cat) : [...prev, level.cat])}
-                className={`flex items-center gap-2 transition-all duration-300 py-1.5 px-3 rounded-full border ${isExcluded ? 'opacity-30 grayscale' : 'opacity-100 shadow-sm'}`}
-                style={{ borderColor: level.color + '40', backgroundColor: !isExcluded ? level.color + '10' : 'transparent' }}
-              >
-                <div className="w-3 h-3 rounded-full shadow-inner" style={{ backgroundColor: level.color }}></div>
-                <span className={isExcluded ? 'text-slate-400' : 'text-slate-700 dark:text-slate-200'}>{level.label}</span>
-              </button>
-            )
-          })}
-          <button 
-            onClick={() => setLegendFilter([])}
-            className={`text-[10px] text-primary hover:underline ml-auto ${legendFilter.length === 0 ? 'invisible' : 'visible'}`}
-          >
-            Clear Filters
-          </button>
-        </div>
-
         {/* Tab Content */}
-        {(activeTab === 'current' || activeTab === 'historical') && (
-          <div className="space-y-8 animate-in fade-in slide-in-from-bottom-6 duration-700 ease-out">
+        {isDataTab && (
+          <div className="flex flex-col gap-6 md:gap-8 animate-in fade-in slide-in-from-bottom-6 duration-700 ease-out">
 
-            <div className="glass p-6 rounded-3xl shadow-lg flex flex-wrap items-center justify-between gap-6 border-slate-200/50 dark:border-slate-800/50">
-              <div className="flex items-center gap-6">
-                <div className="flex items-center gap-4">
+            {/* Legend */}
+            <div className="glass p-4 md:p-5 rounded-2xl flex flex-wrap gap-2 md:gap-3 items-center justify-between text-[11px] font-bold tracking-wide uppercase">
+              <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 mr-2">
+                 <Filter size={14} className="text-primary" />
+                 <span>Show or Hide by Status:</span>
+              </div>
+              {CONFIG.aqiCategories.map(level => {
+                const isExcluded = legendFilter.includes(level.category);
+                return (
+                  <button
+                    key={level.category}
+                    onClick={() => setLegendFilter(prev => prev.includes(level.category) ? prev.filter(c => c !== level.category) : [...prev, level.category])}
+                    className={`flex items-center gap-2 transition-all duration-300 py-1.5 px-3 rounded-full border ${isExcluded ? 'opacity-30 grayscale' : 'opacity-100 shadow-sm'}`}
+                    style={{ borderColor: level.color + '40', backgroundColor: !isExcluded ? level.color + '10' : 'transparent' }}
+                  >
+                    <div className="w-3 h-3 rounded-full shadow-inner" style={{ backgroundColor: level.color }}></div>
+                    <span className={isExcluded ? 'text-slate-400' : 'text-slate-700 dark:text-slate-200'}>{level.category === 'Unhealthy for Sensitive Groups' ? 'USG' : level.category}</span>
+                  </button>
+                )
+              })}
+              <button 
+                onClick={() => setLegendFilter([])}
+                className={`text-[10px] text-primary hover:underline ml-auto ${legendFilter.length === 0 ? 'invisible' : 'visible'}`}
+              >
+                Clear Filters
+              </button>
+            </div>
+
+            <div className="glass p-4 md:p-6 rounded-3xl shadow-lg flex flex-wrap items-center justify-between gap-4 md:gap-6 border-slate-200/50 dark:border-slate-800/50">
+              <div className="flex flex-wrap items-center gap-4 md:gap-6">
+                <div className="flex flex-wrap items-center gap-2 md:gap-4">
                   <label className="font-black text-[10px] uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500 whitespace-nowrap">Pollutant:</label>
                   <select
                     value={param}
-                    onChange={(e) => setParam(e.target.value)}
+                    onChange={(e) => setChosenParam(e.target.value)}
                     className="bg-slate-50/50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white rounded-xl px-4 py-2.5 outline-none focus:ring-4 focus:ring-primary/20 focus:border-primary font-bold text-sm min-w-[140px] transition-all cursor-pointer"
                     disabled={!data || data.parameters.length === 0}
                   >
@@ -272,13 +259,13 @@ export default function Dashboard() {
                 </div>
 
                 {activeTab === 'historical' && (
-                  <div className="flex items-center gap-4 border-l border-slate-200 dark:border-slate-800 pl-6">
+                  <div className="flex flex-wrap items-center gap-2 md:gap-4 md:border-l border-slate-200 dark:border-slate-800 md:pl-6">
                     <label className="font-black text-[10px] uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500 whitespace-nowrap">Reference Date:</label>
                     <input
                       type="date"
                       value={historicalDate}
-                      max={new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' })}
-                      onChange={(e) => setHistoricalDate(e.target.value)}
+                      max={DataService.mississippiDate(1) /* today's averages cover only part of the day */}
+                      onChange={(e) => { if (e.target.value) setHistoricalDate(e.target.value); }}
                       className="bg-slate-50/50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white rounded-xl px-4 py-2.5 outline-none focus:ring-4 focus:ring-primary/20 focus:border-primary font-bold text-sm transition-all"
                     />
                   </div>
@@ -286,7 +273,7 @@ export default function Dashboard() {
               </div>
 
               <button
-                onClick={() => activeTab === 'historical' ? loadData(historicalDate) : loadData()}
+                onClick={refresh}
                 className="bg-[#0b3d91] hover:bg-[#1e3a8a] text-white px-5 py-2.5 rounded-lg font-medium transition-colors flex items-center gap-2 shadow-sm"
               >
                 Refresh Data
@@ -308,17 +295,19 @@ export default function Dashboard() {
 
             {!loading && !error && data && param && (
               <>
-                {activeTab === 'current' && <SummaryCards summary={statewideSummary} />}
+                {/* On phones the statewide status comes before the controls */}
+                {statewideSummary && <div className="order-first md:order-none"><SummaryCards summary={statewideSummary} /></div>}
 
-                <AQIMap 
-                  data={(data.parameterData[param] || []).filter(p => !legendFilter.includes(DataService.rowInfo(p)?.category || ''))} 
-                />
+                <AQIMap data={rows} />
 
                 <div className="glass rounded-3xl shadow-xl overflow-hidden border-slate-200 dark:border-slate-800">
-                  <div className="px-8 py-5 border-b border-slate-200/50 dark:border-slate-800/50 flex justify-between items-center">
+                  <div className="px-8 py-5 border-b border-slate-200/50 dark:border-slate-800/50 flex flex-wrap gap-2 justify-between items-center">
                     <h3 className="font-extrabold text-xl text-slate-800 dark:text-white">
                       {activeTab === 'current' ? 'Live Network Readings' : 'Daily AQI Summary'} ({param})
                     </h3>
+                    {activeTab === 'current' && paramMonitors.length > 0 && (
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">{paramMonitors.length - silentMonitors.length} of {paramMonitors.length} monitors reporting</span>
+                    )}
                     {activeTab === 'historical' && (
                       <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Preliminary AirNow data, not for NAAQS compliance</span>
                     )}
@@ -336,13 +325,9 @@ export default function Dashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                        {(data.parameterData[param] || [])
-                          .filter(row => {
+                        {rows.map((row, i) => {
                             const aqiInfo = DataService.rowInfo(row);
-                            return !legendFilter.includes(aqiInfo?.category || '');
-                          })
-                          .map((row, i) => {
-                            const aqiInfo = DataService.rowInfo(row);
+                            const color = aqiInfo?.color ?? NO_AQI_COLOR;
                             return (
                               <tr key={i} className="group hover:bg-primary/5 transition-colors duration-200">
                                 <td className="px-8 py-5 font-bold text-slate-700 dark:text-slate-200 group-hover:text-primary transition-colors">{row.siteName}</td>
@@ -351,18 +336,18 @@ export default function Dashboard() {
                                   {row.aqi}
                                   {row.aqiEstimated && <span title={ESTIMATE_NOTE} className="text-slate-400 cursor-help">*</span>}
                                 </td>
-                                <td className="px-8 py-5 text-base font-bold text-slate-500 dark:text-slate-400 text-right tabular-nums">{row.value}</td>
+                                <td className="px-8 py-5 text-base font-bold text-slate-500 dark:text-slate-400 text-right tabular-nums">{row.value ?? <span title={NO_READING_NOTE} className="cursor-help">--</span>}</td>
                                 <td className="px-3 py-5 text-[10px] font-black text-slate-400 dark:text-slate-600 uppercase tracking-widest">{row.units}</td>
                                 <td className="px-8 py-5">
                                   <span
                                     className="inline-flex items-center px-4 py-2 rounded-xl text-[10px] font-black tracking-widest uppercase border shadow-sm transition-transform group-hover:scale-105"
                                     style={{
-                                      backgroundColor: `${aqiInfo?.color}15`,
-                                      color: aqiInfo?.color === '#ffff00' ? '#9a4700' : aqiInfo?.color,
-                                      borderColor: `${aqiInfo?.color}30`
+                                      backgroundColor: `${color}15`,
+                                      color: !aqiInfo ? '#64748b' : color === '#ffff00' ? '#9a4700' : color,
+                                      borderColor: `${color}30`
                                     }}
                                   >
-                                    <span className="w-2.5 h-2.5 rounded-full mr-2.5 shadow-lg border border-white/20" style={{ backgroundColor: aqiInfo?.color }}></span>
+                                    <span className="w-2.5 h-2.5 rounded-full mr-2.5 shadow-lg border border-white/20" style={{ backgroundColor: color }}></span>
                                     {aqiInfo?.category ?? 'No AQI'}
                                   </span>
                                 </td>
@@ -372,7 +357,13 @@ export default function Dashboard() {
                       </tbody>
                     </table>
                   </div>
-                  {(data.parameterData[param] || []).some(row => row.aqiEstimated) && (
+                  {activeTab === 'current' && silentMonitors.length > 0 && (
+                    <p className="px-8 py-4 text-xs font-medium text-amber-700 dark:text-amber-400 border-t border-slate-200/50 dark:border-slate-800/50">Not reporting this hour: {silentMonitors.map(m => m.siteName).join(', ')}</p>
+                  )}
+                  {rows.some(row => row.value === null) && (
+                    <p className="px-8 py-4 text-xs font-medium text-slate-500 dark:text-slate-400 border-t border-slate-200/50 dark:border-slate-800/50">-- {NO_READING_NOTE}</p>
+                  )}
+                  {rows.some(row => row.aqiEstimated) && (
                     <p className="px-8 py-4 text-xs font-medium text-slate-500 dark:text-slate-400 border-t border-slate-200/50 dark:border-slate-800/50">* {ESTIMATE_NOTE}</p>
                   )}
                 </div>
@@ -388,14 +379,14 @@ export default function Dashboard() {
 
         {/* Trends Tab */}
         {activeTab === 'trends' && (
-          <div className="glass p-8 rounded-3xl animate-in fade-in slide-in-from-bottom-4 mt-8">
+          <div className="glass p-4 md:p-8 rounded-3xl animate-in fade-in slide-in-from-bottom-4 md:mt-8">
             <div className="flex items-center gap-4 mb-8 pb-6 border-b border-slate-100 dark:border-slate-800/60">
               <div className="w-16 h-16 bg-sky-50 dark:bg-sky-950/30 text-sky-500 rounded-full flex items-center justify-center shadow-inner">
                 <TrendingUp size={28} />
               </div>
               <div>
                 <h3 className="text-2xl font-extrabold text-slate-800 dark:text-white">Historical Trends</h3>
-                <p className="text-slate-500 dark:text-slate-400 font-medium">10-Day regional lookback using preliminary (unvalidated) AirNow daily data.</p>
+                <p className="text-slate-500 dark:text-slate-400 font-medium">The last 10 complete days, using preliminary (unvalidated) AirNow daily data.</p>
               </div>
             </div>
             <TrendsChart />
@@ -404,7 +395,7 @@ export default function Dashboard() {
 
         {/* Forecast Tab */}
         {activeTab === 'forecast' && (
-          <div className="glass p-8 rounded-3xl animate-in fade-in slide-in-from-bottom-4 mt-8">
+          <div className="glass p-4 md:p-8 rounded-3xl animate-in fade-in slide-in-from-bottom-4 md:mt-8">
             <div className="flex items-center gap-4 mb-8 pb-6 border-b border-slate-100 dark:border-slate-800/60">
               <div className="w-16 h-16 bg-sky-50 dark:bg-sky-950/30 text-sky-500 rounded-full flex items-center justify-center shadow-inner">
                 <CloudRain size={28} />
@@ -418,6 +409,10 @@ export default function Dashboard() {
           </div>
         )}
 
+        <footer className="md:hidden mt-8 premium-sidebar text-white rounded-2xl p-6 space-y-6">
+          <ExternalLinks />
+          <ContactCard />
+        </footer>
       </main>
     </div>
   );

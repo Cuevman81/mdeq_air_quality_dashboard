@@ -23,8 +23,15 @@ const chicagoDate = (daysAgo) => new Date(Date.now() - daysAgo * 86400e3).toLoca
 const h = utcHour(2);                       // two hours back is always published
 const yesterday = chicagoDate(1).split('-'); // [y, m, d]
 const today = chicagoDate(0).split('-');
+const mfcFields = 'objectid,county,latitude_dd,longitude_dd,burn_acres_estimate,burn_type,burn_purpose,day_night,permit_date';
 const mfcWhere = `permit_date='${today[1]}/${today[2]}/${today[0]}'`;
 const forecastUrl = (zip, extra = '') => `${FORECAST}?format=application/json&zipCode=${zip}&distance=25${extra}`;
+
+// Rows, or AirNow's "no current forecasts" reply (normal outside forecast season)
+const forecastOk = (t) => {
+    const reply = JSON.parse(t);
+    return Array.isArray(reply) ? reply.length > 0 : /no current forecasts/i.test(reply.WebServiceError?.[0]?.Message ?? '');
+};
 
 // [label, target url, expected status, check on the body]
 const allowed = [
@@ -33,8 +40,8 @@ const allowed = [
     ['hourly NowCast AQI file', `${S3}/${h.y}/${h.ymd}/HourlyAQObs_${h.stamp}.dat`, 200, (t) => t.startsWith('"AQSID"')],
     ['daily file', `${S3}/${yesterday[0]}/${yesterday.join('')}/daily_data.dat`, 200, (t) => t.includes('|')],
     ['not-yet-published hour passes the 404 through', `${S3}/today/HourlyData_${utcHour(-48).stamp}.dat`, 404, null],
-    ['MFC burn permits', `${MFC}?where=${encodeURIComponent(mfcWhere)}&outFields=*&f=geojson&outSR=4326`, 200, (t) => Array.isArray(JSON.parse(t).features)],
-    ...['38632', '39201', '39501'].map((zip) => [`forecast ${zip}`, forecastUrl(zip), 200, (t) => Array.isArray(JSON.parse(t)) && JSON.parse(t).length > 0]),
+    ['MFC burn permits', `${MFC}?where=${encodeURIComponent(mfcWhere)}&outFields=${mfcFields}&f=geojson&outSR=4326`, 200, (t) => JSON.parse(t).features.every((f) => Object.keys(f.properties).every((k) => mfcFields.split(',').includes(k)))],
+    ...['38632', '39201', '39501'].map((zip) => [`forecast ${zip}`, forecastUrl(zip), 200, forecastOk]),
 ];
 
 const refused = [
@@ -57,8 +64,9 @@ const refused = [
     ['S3, user@host', `https://files.airnowtech.org@s3-us-west-1.amazonaws.com/files.airnowtech.org/airnow/today/HourlyData_${h.stamp}.dat`],
     ['S3, explicit port', `https://s3-us-west-1.amazonaws.com:8443/files.airnowtech.org/airnow/today/HourlyData_${h.stamp}.dat`],
     ['ArcGIS, other tenant', `https://services.arcgis.com/abcdefgh12345678/arcgis/rest/services/x/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson`],
-    ['MFC, other where clause', `${MFC}?where=${encodeURIComponent('1=1')}&outFields=*&f=geojson&outSR=4326`],
-    ['MFC, extra parameter', `${MFC}?where=${encodeURIComponent(mfcWhere)}&outFields=*&f=geojson&outSR=4326&resultRecordCount=100000`],
+    ['MFC, other where clause', `${MFC}?where=${encodeURIComponent('1=1')}&outFields=${mfcFields}&f=geojson&outSR=4326`],
+    ['MFC, every field', `${MFC}?where=${encodeURIComponent(mfcWhere)}&outFields=*&f=geojson&outSR=4326`],
+    ['MFC, extra parameter', `${MFC}?where=${encodeURIComponent(mfcWhere)}&outFields=${mfcFields}&f=geojson&outSR=4326&resultRecordCount=100000`],
     ['lookalike host', `https://s3-us-west-1.amazonaws.com.evil.example/files.airnowtech.org/airnow/today/HourlyData_${h.stamp}.dat`],
 ];
 

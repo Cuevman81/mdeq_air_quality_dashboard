@@ -2,6 +2,27 @@ export interface ParsedAirQualityData {
     allData: AQIDataPoint[];
     parameters: string[];
     parameterData: Record<string, AQIDataPoint[]>;
+    // Which AQI monitors should have reported this hour, and whether they did.
+    // Undefined when AirNow's hourly AQI file, which lists them, wasn't available.
+    monitors?: MonitorStatus[];
+}
+
+export interface MonitorStatus {
+    siteName: string;
+    parameter: string;
+    reporting: boolean;
+}
+
+export interface StatewideSummary {
+    maxAQI: number | null;      // null when no monitor has an AQI
+    hotspotSites: string[];
+    category: string;           // 'Unknown' when no monitor has an AQI
+    color: string;
+    textColor: string;
+    parameter: string;
+    estimated: boolean;
+    monitors?: MonitorStatus[];
+    limited: boolean;           // too few monitors reported to call the whole state Good
 }
 
 export interface TrendDataPoint {
@@ -24,11 +45,12 @@ export interface ForecastItem {
     Discussion?: string;
 }
 
-export interface Threshold {
+export interface AQICategory {
     max: number;
     category: string;
     color: string;
-    class: string;
+    textColor: string; // readable on `color`
+    health: string;
 }
 
 export const CONFIG = {
@@ -44,48 +66,33 @@ export const CONFIG = {
         'TUPELOAP': { lat: 34.2648, lng: -88.7668 },
         'WAVELAND': { lat: 30.3009, lng: -89.3960 },
     },
-    aqiThresholds: {
-        'PM2.5': [
-            { max: 9.0, category: 'Good', color: '#00e400', class: 'good' },
-            { max: 35.4, category: 'Moderate', color: '#ffff00', class: 'moderate' },
-            { max: 55.4, category: 'Unhealthy for Sensitive Groups', color: '#ff7e00', class: 'usg' },
-            { max: 125.4, category: 'Unhealthy', color: '#ff0000', class: 'unhealthy' },
-            { max: 225.4, category: 'Very Unhealthy', color: '#99004c', class: 'very-unhealthy' },
-            { max: Infinity, category: 'Hazardous', color: '#7e0023', class: 'hazardous' }
-        ],
-        'PM10': [
-            { max: 54, category: 'Good', color: '#00e400', class: 'good' },
-            { max: 154, category: 'Moderate', color: '#ffff00', class: 'moderate' },
-            { max: 254, category: 'Unhealthy for Sensitive Groups', color: '#ff7e00', class: 'usg' },
-            { max: 354, category: 'Unhealthy', color: '#ff0000', class: 'unhealthy' },
-            { max: 424, category: 'Very Unhealthy', color: '#99004c', class: 'very-unhealthy' },
-            { max: Infinity, category: 'Hazardous', color: '#7e0023', class: 'hazardous' }
-        ],
-        'OZONE': [
-            { max: 54, category: 'Good', color: '#00e400', class: 'good' },
-            { max: 70, category: 'Moderate', color: '#ffff00', class: 'moderate' },
-            { max: 85, category: 'Unhealthy for Sensitive Groups', color: '#ff7e00', class: 'usg' },
-            { max: 105, category: 'Unhealthy', color: '#ff0000', class: 'unhealthy' },
-            { max: 200, category: 'Very Unhealthy', color: '#99004c', class: 'very-unhealthy' },
-            { max: Infinity, category: 'Hazardous', color: '#7e0023', class: 'hazardous' }
-        ]
-    },
-    // Category by AQI number (TAD Table 6), for any pollutant once its AQI is known
-    aqiIndexScale: [
-        { max: 50, category: 'Good', color: '#00e400', class: 'good' },
-        { max: 100, category: 'Moderate', color: '#ffff00', class: 'moderate' },
-        { max: 150, category: 'Unhealthy for Sensitive Groups', color: '#ff7e00', class: 'usg' },
-        { max: 200, category: 'Unhealthy', color: '#ff0000', class: 'unhealthy' },
-        { max: 300, category: 'Very Unhealthy', color: '#99004c', class: 'very-unhealthy' },
-        { max: Infinity, category: 'Hazardous', color: '#7e0023', class: 'hazardous' }
-    ] as Threshold[]
+    // Ozone monitors other than Jackson's NCore site run in ozone season only. AirNow's files
+    // still mark them as measuring ozone in winter, so don't report them as missing then.
+    ozoneSeasonMonths: [3, 4, 5, 6, 7, 8, 9, 10],
+    yearRoundOzoneSites: ['Jackson NCORE'],
+    // Below this share of expected monitors, a "Good" reading isn't called good statewide
+    minCoverageForAllClear: 0.75,
+    // The six AQI categories, for any pollutant once its AQI is known; the only place their colors
+    // and wording are set. Colors: AQI Technical Assistance Document (EPA-403/B-26-003) Table 2.
+    // Health text: https://www.airnow.gov/aqi/aqi-basics/
+    aqiCategories: [
+        { max: 50, category: 'Good', color: '#00e400', textColor: '#000', health: 'Air quality is satisfactory, and air pollution poses little or no risk.' },
+        { max: 100, category: 'Moderate', color: '#ffff00', textColor: '#000', health: 'Air quality is acceptable. However, there may be a risk for some people, particularly those who are unusually sensitive to air pollution.' },
+        { max: 150, category: 'Unhealthy for Sensitive Groups', color: '#ff7e00', textColor: '#000', health: 'Members of sensitive groups may experience health effects. The general public is less likely to be affected.' },
+        { max: 200, category: 'Unhealthy', color: '#ff0000', textColor: '#fff', health: 'Some members of the general public may experience health effects; members of sensitive groups may experience more serious health effects.' },
+        { max: 300, category: 'Very Unhealthy', color: '#8f3f97', textColor: '#fff', health: 'Health alert: The risk of health effects is increased for everyone.' },
+        { max: Infinity, category: 'Hazardous', color: '#7e0023', textColor: '#fff', health: 'Health warning of emergency conditions: everyone is more likely to be affected.' }
+    ] as AQICategory[]
 };
+
+// Gray, for anything without an AQI
+export const NO_AQI_COLOR = '#94a3b8';
 
 export interface AQIDataPoint {
     siteName: string;
     parameter: string;
     units: string;
-    value: number;
+    value: number | null; // null: AirNow has an AQI from recent hours, but no reading this hour
     aqi: string;
     aqiCategory: string;
     location: { lat: number; lng: number } | null;
@@ -95,6 +102,16 @@ export interface AQIDataPoint {
     observedAt?: string;     // ISO UTC start of the observation hour
     aqiEstimated?: boolean;  // true while AirNow's own AQI for this hour isn't published yet
 }
+
+// One site's line in AirNow's hourly AQI file
+export interface NowCastSite {
+    siteName: string;
+    aqis: Record<string, number>; // by parameter name, as in HourlyData
+    measures: string[];           // the parameters an active MDEQ site is set up to measure
+}
+
+const AQS_MISSISSIPPI = /^(840)?28\d{7}$/; // state code 28, optionally after the 840 country code
+const NOWCAST_UNITS: Record<string, string> = { 'OZONE': 'PPB', 'PM2.5': 'UG/M3', 'PM10': 'UG/M3', 'NO2': 'PPB' };
 
 export class DataService {
     // We no longer use a static cache for the anchor to ensure we always try for the freshest data first
@@ -157,18 +174,23 @@ export class DataService {
         return Math.round(aqi);
     }
 
-    static getAQIInfo(parameter: string, value: number) {
-        // Strip out the custom aggregation suffixes to map to the core configuration metric (e.g. OZONE-8HR MAX -> OZONE)
-        const cleanParam = parameter.split('-')[0];
-
-        // Parameters without a table (TEMP, RWS, SO2, CO, NO2 concentrations) get no category:
-        // the AQI-number scale applied to ppb, ppm, degrees C or knots isn't an AQI.
-        const thresholds: Threshold[] | undefined = CONFIG.aqiThresholds[cleanParam as keyof typeof CONFIG.aqiThresholds];
-        return thresholds?.find(t => value <= t.max);
+    static getAQIInfoForIndex(aqi: number) {
+        return Number.isFinite(aqi) && aqi >= 0 ? CONFIG.aqiCategories.find(t => aqi <= t.max) : undefined;
     }
 
-    static getAQIInfoForIndex(aqi: number) {
-        return Number.isFinite(aqi) && aqi >= 0 ? CONFIG.aqiIndexScale.find(t => aqi <= t.max) : undefined;
+    static getAQIInfoByName(name: string) {
+        return CONFIG.aqiCategories.find(t => t.category.toLowerCase() === name.toLowerCase());
+    }
+
+    static displaySiteName(name: string) {
+        return Object.keys(CONFIG.sites).find(k => k.toLowerCase() === name.toLowerCase()) || name;
+    }
+
+    // Mississippi's calendar date, daysAgo days back, as YYYY-MM-DD
+    static mississippiDate(daysAgo = 0, now = new Date()) {
+        const d = new Date(`${now.toLocaleDateString('en-CA', { timeZone: 'America/Chicago' })}T12:00:00Z`);
+        d.setUTCDate(d.getUTCDate() - daysAgo);
+        return d.toISOString().slice(0, 10);
     }
 
     // Category and color of a table/map row, from its AQI number (undefined when it has none)
@@ -201,34 +223,34 @@ export class DataService {
     }
 
     // AirNow's HourlyAQObs_YYYYMMDDHH.dat carries, per site, the NowCast AQI for ozone, PM2.5
-    // and PM10 and the 1-hour AQI for NO2 (AirNow "Hourly AQ Obs File" fact sheet). Returns
-    // AQS ID -> { parameter name as in HourlyData: AQI } for Mississippi sites.
-    static parseNowCastFile(content: string): Map<string, Record<string, number>> {
-        const byId = new Map<string, Record<string, number>>();
+    // and PM10 and the 1-hour AQI for NO2 (AirNow "Hourly AQ Obs File" fact sheet), plus flags
+    // for what the site measures. Returns AQS ID -> site for Mississippi sites.
+    static parseNowCastFile(content: string): Map<string, NowCastSite> {
+        const byId = new Map<string, NowCastSite>();
         const lines = content.split('\n');
         const header = DataService.splitCsvLine((lines[0] || '').trim());
-        const idCol = header.indexOf('AQSID');
-        const cols: Record<string, number> = {
-            'OZONE': header.indexOf('OZONE_AQI'),
-            'PM2.5': header.indexOf('PM25_AQI'),
-            'PM10': header.indexOf('PM10_AQI'),
-            'NO2': header.indexOf('NO2_AQI'),
-        };
+        const col = (name: string) => header.indexOf(name);
+        const idCol = col('AQSID');
+        const prefixes: Record<string, string> = { 'OZONE': 'OZONE', 'PM2.5': 'PM25', 'PM10': 'PM10', 'NO2': 'NO2' };
         if (idCol < 0) return byId;
         for (const line of lines.slice(1)) {
-            if (!/^"?(840)?28/.test(line)) continue; // Mississippi sites only
+            if (!/^"?(840)?28/.test(line)) continue; // cheap first pass over the national file
             const fields = DataService.splitCsvLine(line.trim());
-            const aqis: Record<string, number> = {};
-            for (const [param, col] of Object.entries(cols)) {
-                const v = col >= 0 ? (fields[col] || '').trim() : '';
-                if (v !== '' && Number.isFinite(Number(v))) aqis[param] = Math.round(Number(v));
+            const field = (name: string) => (fields[col(name)] || '').trim();
+            if (!AQS_MISSISSIPPI.test(field('AQSID'))) continue;
+            const isActiveMdeq = field('Status') === 'Active' && field('DataSource').includes('Mississippi');
+            const site: NowCastSite = { siteName: DataService.displaySiteName(field('SiteName')), aqis: {}, measures: [] };
+            for (const [param, prefix] of Object.entries(prefixes)) {
+                const v = field(`${prefix}_AQI`);
+                if (v !== '' && Number.isFinite(Number(v))) site.aqis[param] = Math.round(Number(v));
+                if (isActiveMdeq && field(`${prefix}_Measured`) === '1') site.measures.push(param);
             }
-            byId.set(DataService.normalizeAqsId(fields[idCol] || ''), aqis);
+            byId.set(DataService.normalizeAqsId(field('AQSID')), site);
         }
         return byId;
     }
 
-    static async fetchNowCast(hourlyProxyUrl: string): Promise<Map<string, Record<string, number>> | null> {
+    static async fetchNowCast(hourlyProxyUrl: string): Promise<Map<string, NowCastSite> | null> {
         // Same hour as the hourly file, but it is only published in the dated folder
         const m = decodeURIComponent(hourlyProxyUrl).match(/HourlyData_((\d{4})(\d{4})\d{2})\.dat$/);
         if (!m) return null;
@@ -246,9 +268,9 @@ export class DataService {
     // concentration scored against 8-hour/24-hour breakpoints (TAD EPA-403/B-26-003, "Real-time
     // AQI reporting: the NowCast"). Rows keep the one-hour estimate, flagged, until AirNow
     // publishes that hour's AQI file.
-    static applyNowCast(data: ParsedAirQualityData, nowcast: Map<string, Record<string, number>> | null) {
+    static applyNowCast(data: ParsedAirQualityData, nowcast: Map<string, NowCastSite> | null) {
         data.allData.forEach(row => {
-            const official = nowcast?.get(row.aqsId || '')?.[row.parameter];
+            const official = nowcast?.get(row.aqsId || '')?.aqis[row.parameter];
             if (official !== undefined && official >= 0) {
                 row.aqi = String(official);
                 row.aqiEstimated = false;
@@ -257,6 +279,54 @@ export class DataService {
             }
             row.aqiCategory = DataService.rowInfo(row)?.category || '';
         });
+        if (nowcast && nowcast.size > 0) {
+            DataService.addSitesWithoutReading(data, nowcast);
+            data.monitors = DataService.monitorStatus(data, nowcast);
+        }
+    }
+
+    // A monitor can miss an hour and still have an AQI, because the NowCast uses recent hours.
+    // Keep it on the page: it may well be the site with the highest AQI in the state.
+    static addSitesWithoutReading(data: ParsedAirQualityData, nowcast: Map<string, NowCastSite>) {
+        const hour = data.allData[0];
+        if (!hour) return;
+        nowcast.forEach((site, aqsId) => site.measures.forEach(parameter => {
+            const aqi = site.aqis[parameter];
+            if (aqi === undefined || aqi < 0 || data.allData.some(r => r.aqsId === aqsId && r.parameter === parameter)) return;
+            const row: AQIDataPoint = {
+                siteName: site.siteName, parameter, units: NOWCAST_UNITS[parameter], value: null,
+                aqi: String(aqi), aqiCategory: DataService.getAQIInfoForIndex(aqi)?.category || '', aqiEstimated: false,
+                location: CONFIG.sites[site.siteName as keyof typeof CONFIG.sites] || null,
+                date: hour.date, time: hour.time, observedAt: hour.observedAt, aqsId,
+            };
+            data.allData.push(row);
+            (data.parameterData[parameter] ??= []).push(row);
+            if (!data.parameters.includes(parameter)) data.parameters = [...data.parameters, parameter].sort();
+        }));
+    }
+
+    // NO2 is left out: one site measures it, and its newest hour can arrive after the others
+    static monitorStatus(data: ParsedAirQualityData, nowcast: Map<string, NowCastSite>): MonitorStatus[] {
+        const observedAt = data.allData[0]?.observedAt;
+        const month = Number(DataService.mississippiDate(0, observedAt ? new Date(observedAt) : new Date()).slice(5, 7));
+        const out: MonitorStatus[] = [];
+        nowcast.forEach((site, aqsId) => site.measures.forEach(parameter => {
+            if (parameter === 'NO2') return;
+            const reporting = data.allData.some(r => r.aqsId === aqsId && r.parameter === parameter && r.aqi !== '--');
+            const outOfSeason = parameter === 'OZONE' && !CONFIG.ozoneSeasonMonths.includes(month) && !CONFIG.yearRoundOzoneSites.includes(site.siteName);
+            if (reporting || !outOfSeason) out.push({ siteName: site.siteName, parameter, reporting });
+        }));
+        return out;
+    }
+
+    // The pollutant with the highest AQI, to open the page on
+    static topParameter(data: ParsedAirQualityData): string {
+        let top: AQIDataPoint | undefined;
+        for (const row of data.allData) {
+            const aqi = parseInt(row.aqi);
+            if (aqi >= 0 && (!top || aqi > parseInt(top.aqi))) top = row;
+        }
+        return top?.parameter ?? data.parameters[0] ?? '';
     }
 
     static getHourlyDataUrl(dateStr?: string, absoluteOffset = 0) {
@@ -297,11 +367,9 @@ export class DataService {
             if (!line.trim()) return;
             const parts = line.split('|');
 
-            // The file format has changed or differs from expectations. 
-            // Instead of checking for 'MS' at index 6, we'll check if the siteName (index 3) is in our CONFIG dictionary
-            // or if the reporting agency (index 8) is 'Mississippi DEQ'.
-
-            if (parts.length >= 8) {
+            // Site names aren't unique nationwide (Idaho DEQ also has a "Meridian"), so the AQS ID must
+            // be in Mississippi. Checked first: formatting times for the whole national file is slow.
+            if (parts.length >= 8 && AQS_MISSISSIPPI.test(parts[2].trim())) {
                 let obsDate = parts[0]; // e.g., 03/04/26
                 let obsTime = parts[1]; // e.g., 15:00
                 let observedAt: string | undefined;
@@ -336,17 +404,12 @@ export class DataService {
                 const aqiValue = aqiVal >= 0 ? String(aqiVal) : '--';
                 const category = DataService.getAQIInfoForIndex(aqiVal)?.category || '';
 
-                const mappedSiteName = Object.keys(CONFIG.sites).find(
-                    k => k.toLowerCase() === siteName.toLowerCase()
-                ) || siteName;
+                const mappedSiteName = DataService.displaySiteName(siteName);
 
                 const location = CONFIG.sites[mappedSiteName as keyof typeof CONFIG.sites];
-                // Site names aren't unique nationwide (Idaho DEQ also has a "Meridian"), so the
-                // AQS ID must be in Mississippi: state code 28, optionally after the 840 country code.
-                const inMississippi = /^(840)?28\d{7}$/.test((parts[2] || '').trim());
-                const isMississippi = inMississippi && (location || (parts.length > 8 && parts[8].includes('Mississippi')));
+                const isMdeqSite = location || (parts.length > 8 && parts[8].includes('Mississippi'));
 
-                if (isMississippi && siteName && parameter && !isNaN(value)) {
+                if (isMdeqSite && siteName && parameter && !isNaN(value)) {
                     if (mappedSiteName === 'Jackson NCORE' && parameter === 'RWD') return;
 
                     const dataPoint: AQIDataPoint = { siteName: mappedSiteName, parameter, units, value, aqi: aqiValue, aqiCategory: category, location: location || null, date: obsDate, time: obsTime, aqsId: DataService.normalizeAqsId(parts[2] || ''), observedAt };
@@ -371,66 +434,29 @@ export class DataService {
         return { allData: mssites, parameters: Array.from(parameters).sort(), parameterData };
     }
 
-    static getStatewideSummary(allData: AQIDataPoint[]) {
-        if (!allData || allData.length === 0) return null;
+    static getStatewideSummary(data: ParsedAirQualityData): StatewideSummary {
+        const { allData, monitors } = data;
+        const scored = allData.filter(p => parseInt(p.aqi) >= 0);
+        // With no monitor list we can't tell who is missing, so don't give the all-clear either
+        const coverage = monitors && monitors.length > 0 ? monitors.filter(m => m.reporting).length / monitors.length : 0;
 
-        const severityRank: Record<string, number> = {
-            'Good': 1,
-            'Moderate': 2,
-            'Unhealthy for Sensitive Groups': 3,
-            'Unhealthy': 4,
-            'Very Unhealthy': 5,
-            'Hazardous': 6,
-            'Unknown': 0
-        };
-
-        let maxRank = 0;
-        let maxAQIValue = -1;
-        let maxAQIPoint: AQIDataPoint | null = null;
-
-        // First find the threshold for the "worst" current conditions
-        allData.forEach(p => {
-            const info = this.rowInfo(p);
-            const category = info?.category || 'Unknown';
-            const rank = severityRank[category] || 0;
-            const aqiNum = parseInt(p.aqi) || 0;
-
-            if (rank > maxRank) {
-                maxRank = rank;
-                maxAQIValue = aqiNum;
-                maxAQIPoint = p;
-            } else if (rank === maxRank && aqiNum > maxAQIValue) {
-                maxAQIValue = aqiNum;
-                maxAQIPoint = p;
-            }
-        });
-
-        if (!maxAQIPoint) {
-            maxAQIPoint = allData[0];
-            maxAQIValue = parseInt(maxAQIPoint.aqi) || 0;
+        if (scored.length === 0) {
+            return { maxAQI: null, hotspotSites: [], category: 'Unknown', color: NO_AQI_COLOR, textColor: '#000', parameter: '--', estimated: false, monitors, limited: true };
         }
 
-        const finalInfo = this.rowInfo(maxAQIPoint);
-        
-        // Collect all sites that hit both the max rank AND the max AQI value
-        const tiedSites = allData.filter(p => {
-            const info = this.rowInfo(p);
-            const rank = severityRank[info?.category || 'Unknown'] || 0;
-            const aqiNum = parseInt(p.aqi) || 0;
-            return rank === maxRank && aqiNum === maxAQIValue;
-        });
-
-        // Distinct site names
-        const hotspotNames = Array.from(new Set(tiedSites.map(s => s.siteName)));
-
+        const maxAQI = Math.max(...scored.map(p => parseInt(p.aqi)));
+        const tied = scored.filter(p => parseInt(p.aqi) === maxAQI);
+        const info = DataService.getAQIInfoForIndex(maxAQI)!;
         return {
-            maxAQI: maxAQIValue,
-            hotspotSite: hotspotNames[0], // Backward compatibility
-            hotspotSites: hotspotNames,
-            category: finalInfo?.category || 'Unknown',
-            color: finalInfo?.color || '#cbd5e1',
-            parameter: maxAQIPoint.parameter,
-            estimated: !!maxAQIPoint.aqiEstimated
+            maxAQI,
+            hotspotSites: Array.from(new Set(tied.map(p => p.siteName))),
+            category: info.category,
+            color: info.color,
+            textColor: info.textColor,
+            parameter: tied[0].parameter,
+            estimated: !!tied[0].aqiEstimated,
+            monitors,
+            limited: coverage < CONFIG.minCoverageForAllClear
         };
     }
 
@@ -518,9 +544,7 @@ export class DataService {
                     // Exclude OZONE-1HR: the daily ozone AQI is based on the daily max 8-hour average (OZONE-8HR)
                     if (parameter === 'OZONE-1HR') return;
 
-                    const mappedSiteName = Object.keys(CONFIG.sites).find(
-                        k => k.toLowerCase() === siteName.toLowerCase()
-                    ) || siteName;
+                    const mappedSiteName = DataService.displaySiteName(siteName);
 
                     const location = CONFIG.sites[mappedSiteName as keyof typeof CONFIG.sites] || null;
 
@@ -562,39 +586,34 @@ export class DataService {
         }
     }
 
-    static async fetchTrendData(): Promise<TrendDataPoint[]> {
-        const dates = [];
-        for (let i = 0; i < 10; i++) {
-            const d = new Date();
-            d.setDate(d.getDate() - i);
-            dates.push(d.toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }));
-        }
+    // The last 10 complete days. Today is left out: its averages cover only part of the day.
+    static async fetchTrendData(): Promise<{ points: TrendDataPoint[]; failedDates: string[] }> {
+        const dates = Array.from({ length: 10 }, (_, i) => DataService.mississippiDate(i + 1));
+        const failedDates: string[] = [];
 
-        const promises = dates.map(async (dateStr) => {
+        const results = await Promise.all(dates.map(async (dateStr) => {
             try {
                 // Fetch AirNow's daily summaries for the day (preliminary data)
                 const data = await this.fetchHistoricalDailyNAAQS(dateStr);
 
                 // Map the parsed daily allData points to the format the TrendsChart expects
-                return data.allData.map((point) => ({
+                return data.allData.flatMap((point) => point.value === null ? [] : [{
                     date: dateStr,
                     area: point.siteName,
                     parameter: point.parameter,
                     units: point.units,
                     value: point.value,
-                    aqi: point.aqi ? parseInt(point.aqi) : -1
-                }));
+                    aqi: parseInt(point.aqi) // NaN when there is no AQI
+                }]);
             } catch {
                 console.warn(`Failed to fetch trend data for ${dateStr}`);
-                return []; // Skip if day completely missing
+                failedDates.push(dateStr);
+                return [];
             }
-        });
+        }));
 
-        const results = await Promise.all(promises);
-
-        // Flatten array
-        const msTrendData = results.flat();
-        return msTrendData;
+        if (failedDates.length === dates.length) throw new Error('No daily files could be loaded');
+        return { points: results.flat(), failedDates: failedDates.sort() };
     }
 
     // AirNow's "Current Forecasts" service (/aq/forecast/current/) replaces the
@@ -623,6 +642,15 @@ export class DataService {
         };
     }
 
+    // AirNow sends its errors as HTTP 200 with a WebServiceError body. "No current forecasts" is
+    // normal outside forecast season; anything else (bad key, quota, outage) is a failure.
+    static parseForecastReply(reply: unknown): ForecastItem[] {
+        if (Array.isArray(reply)) return reply.map((r: Record<string, unknown>) => DataService.normalizeForecast(r));
+        const message = (reply as { WebServiceError?: { Message?: string }[] } | null)?.WebServiceError?.[0]?.Message ?? '';
+        if (/no current forecasts/i.test(message)) return [];
+        throw new Error(`AirNow forecast error: ${message || 'unexpected reply'}`);
+    }
+
     static async fetchForecastData(zipCode: string): Promise<ForecastItem[]> {
         // We proxy this through our Next.js API route to avoid CORS.
         // The API Key is injected server-side by the proxy, which only accepts this exact URL shape.
@@ -635,8 +663,7 @@ export class DataService {
             const response = await fetch(proxyUrl);
 
             if (response.ok) {
-                const rows = await response.json();
-                return Array.isArray(rows) ? rows.map((r: Record<string, unknown>) => DataService.normalizeForecast(r)) : [];
+                return DataService.parseForecastReply(await response.json());
             }
 
             throw new Error(`Failed to fetch forecast: ${response.status}`);

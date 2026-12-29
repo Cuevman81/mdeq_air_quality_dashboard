@@ -8,6 +8,8 @@ const S3_PREFIX = 'https://s3-us-west-1.amazonaws.com/files.airnowtech.org/airno
 const S3_FILE = /^(today\/HourlyData_\d{10}|\d{4}\/\d{8}\/(HourlyData_\d{10}|HourlyAQObs_\d{10}|daily_data))\.dat$/;
 
 const MFC_QUERY = 'https://services5.arcgis.com/hE6urTTXj32LRUqx/arcgis/rest/services/MFC_Burn_Permit_Application_View_2/FeatureServer/0/query';
+// Only the fields BurnPermitsView shows; never outFields=*
+const MFC_FIELDS = 'objectid,county,latitude_dd,longitude_dd,burn_acres_estimate,burn_type,burn_purpose,day_night,permit_date';
 const MFC_WHERE = /^permit_date='\d{2}\/\d{2}\/\d{4}'$/;
 
 const FORECAST = 'https://www.airnowapi.org/aq/forecast/current/';
@@ -31,6 +33,14 @@ function withQuery(base: string, query: Record<string, string>): URL {
     return url;
 }
 
+const mfcQuery = (where: string) => ({ where, outFields: MFC_FIELDS, f: 'geojson', outSR: '4326' });
+
+// The burn-permit request for one day (YYYY-MM-DD), in the exact form the proxy accepts
+export function mfcPermitsUrl(date: string): string {
+    const [y, m, d] = date.split('-');
+    return withQuery(MFC_QUERY, mfcQuery(`permit_date='${m}/${d}/${y}'`)).toString();
+}
+
 export function resolveProxyTarget(raw: string): ProxyTarget | null {
     let u: URL;
     try {
@@ -47,7 +57,7 @@ export function resolveProxyTarget(raw: string): ProxyTarget | null {
     }
 
     if (base === MFC_QUERY) {
-        const query = { where: u.searchParams.get('where') ?? '', outFields: '*', f: 'geojson', outSR: '4326' };
+        const query = mfcQuery(u.searchParams.get('where') ?? '');
         if (!MFC_WHERE.test(query.where) || !hasExactly(u.searchParams, query)) return null;
         return { url: withQuery(MFC_QUERY, query), addApiKey: false };
     }

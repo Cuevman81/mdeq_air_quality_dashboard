@@ -3,40 +3,16 @@
 import { useState, useEffect } from 'react';
 import { MapContainer, TileLayer, LayerGroup, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
+import { BurnPermit, parseBurnPermits } from '@/lib/burnPermits';
+import { mfcPermitsUrl } from '@/lib/proxyTargets';
+import { DataService } from '@/lib/data';
 import { basemapTiles, BASEMAP_ATTRIBUTION, BASEMAP_MAX_ZOOM } from '@/lib/basemap';
 import { Flame, MapPin, Maximize, AlertTriangle } from 'lucide-react';
 
-interface BurnPermit {
-    id: number;
-    latitude: number;
-    longitude: number;
-    county: string;
-    acres: number;
-    type: string;
-    purpose: string;
-    dayNight: string;
-    date: string;
-}
-
-interface ArcGISFeature {
-    properties: {
-        objectid: number;
-        latitude_dd: number;
-        longitude_dd: number;
-        county?: string;
-        burn_acres_estimate?: number;
-        burn_type?: string;
-        burn_purpose?: string;
-        day_night?: string;
-        permit_date?: string;
-    };
-}
-
 export default function BurnPermitsView() {
-    const [permits, setPermits] = useState<BurnPermit[]>([]);
-    const [selectedDate, setSelectedDate] = useState<string>(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }));
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState('');
+    const [selectedDate, setSelectedDate] = useState(() => DataService.mississippiDate());
+    // Tagged with the date it answers, so one day's permits never show under another
+    const [result, setResult] = useState<{ date: string; permits: BurnPermit[]; error: string } | null>(null);
     const [isDark, setIsDark] = useState(false);
 
     useEffect(() => {
@@ -53,52 +29,28 @@ export default function BurnPermitsView() {
     }, []);
 
     useEffect(() => {
+        let superseded = false;
         const fetchPermits = async () => {
-            setLoading(true);
-            setError('');
-
-            const [y, m, d] = selectedDate.split('-');
-            const formattedQueryDate = `${m.padStart(2, '0')}/${d.padStart(2, '0')}/${y}`;
-
+            let permits: BurnPermit[] = [];
+            let error = '';
             try {
-                const whereClause = `permit_date='${formattedQueryDate}'`;
-                const url = `https://services5.arcgis.com/hE6urTTXj32LRUqx/arcgis/rest/services/MFC_Burn_Permit_Application_View_2/FeatureServer/0/query?where=${encodeURIComponent(whereClause)}&outFields=*&f=geojson&outSR=4326`;
-                const proxyUrl = `/api/proxy?url=${encodeURIComponent(url)}`;
-
-                const response = await fetch(proxyUrl);
-                if (!response.ok) throw new Error('Failed to fetch permit data');
-                const data = await response.json();
-
-                if (!data.features) {
-                    setPermits([]);
-                    return;
-                }
-
-                const parsedPermits = data.features
-                    .filter((f: ArcGISFeature) => f.properties.latitude_dd && f.properties.longitude_dd)
-                    .map((f: ArcGISFeature) => ({
-                        id: f.properties.objectid,
-                        latitude: f.properties.latitude_dd,
-                        longitude: f.properties.longitude_dd,
-                        county: f.properties.county || 'Unknown',
-                        acres: f.properties.burn_acres_estimate || 0,
-                        type: f.properties.burn_type || 'Unknown Type',
-                        purpose: f.properties.burn_purpose || 'Unknown Purpose',
-                        dayNight: f.properties.day_night || 'Day',
-                        date: f.properties.permit_date || 'Unknown'
-                    }));
-
-                setPermits(parsedPermits);
+                const response = await fetch(`/api/proxy?url=${encodeURIComponent(mfcPermitsUrl(selectedDate))}`);
+                if (!response.ok) throw new Error(`Failed to fetch permit data: ${response.status}`);
+                permits = parseBurnPermits(await response.json());
             } catch (err) {
                 console.error("Failed to load MFC Burn Permits", err);
-                setError("Unable to communicate with the Mississippi Forestry Commission servers.");
-            } finally {
-                setLoading(false);
+                error = "Unable to load burn permits from the Mississippi Forestry Commission. This does not mean there are no permits; please try again later.";
             }
+            if (!superseded) setResult({ date: selectedDate, permits, error });
         };
 
         fetchPermits();
+        return () => { superseded = true; };
     }, [selectedDate]);
+
+    const loading = result?.date !== selectedDate;
+    const permits = result?.permits ?? [];
+    const error = result?.error ?? '';
 
     const totalAcres = permits.reduce((sum, p) => sum + p.acres, 0);
     const topCountyData = Object.entries(permits.reduce((acc, p) => {
@@ -133,13 +85,19 @@ export default function BurnPermitsView() {
                     <input
                         type="date"
                         value={selectedDate}
-                        onChange={(e) => setSelectedDate(e.target.value)}
+                        onChange={(e) => { if (e.target.value) setSelectedDate(e.target.value); }}
                         className="bg-slate-50/50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white rounded-2xl px-5 py-3 outline-none focus:ring-4 focus:ring-primary/20 focus:border-primary font-bold transition-all w-full md:w-64"
                     />
                 </div>
             </div>
 
-            {!loading && permits.length === 0 && !error && (
+            {error && (
+                <div role="alert" className="bg-red-50 dark:bg-red-950/20 border-l-4 border-red-500 text-red-700 dark:text-red-300 p-6 rounded-r-lg font-medium shadow-sm">
+                    {error}
+                </div>
+            )}
+
+            {!error && permits.length === 0 && (
                 <div className="bg-amber-500/10 border-l-4 border-amber-500 text-amber-900 dark:text-amber-200 p-8 rounded-3xl shadow-xl flex items-center gap-6 backdrop-blur-sm animate-in zoom-in-95 duration-500">
                     <div className="w-14 h-14 bg-amber-500/20 rounded-2xl flex items-center justify-center text-amber-500 flex-shrink-0">
                         <AlertTriangle className="w-8 h-8" />
@@ -151,6 +109,7 @@ export default function BurnPermitsView() {
                 </div>
             )}
 
+            {!error && <>
             <div className={`grid grid-cols-1 md:grid-cols-3 gap-8 ${permits.length === 0 ? 'opacity-40 grayscale' : ''}`}>
                 <div className="bg-gradient-to-br from-[#ea2e0c] via-[#ea580c] to-[#f97316] rounded-3xl p-8 text-white shadow-2xl relative overflow-hidden group">
                     <div className="absolute -right-6 -top-6 opacity-10 group-hover:scale-125 transition-transform duration-700">
@@ -272,6 +231,7 @@ export default function BurnPermitsView() {
                     </table>
                 </div>
             </div>
+            </>}
         </div>
     );
 }
