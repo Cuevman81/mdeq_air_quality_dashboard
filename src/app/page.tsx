@@ -179,7 +179,7 @@ export default function Dashboard() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-4 md:p-8 max-w-7xl mx-auto w-full">
+      <main className="flex-1 min-w-0 p-4 md:p-8 max-w-7xl mx-auto w-full">
 
         {/* Header */}
         <header className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-8 gap-6">
